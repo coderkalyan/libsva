@@ -35,6 +35,8 @@
 //! some attempt fails in, and likewise for matches. Counts are scored
 //! separately: one vector can carry at most one verdict per cycle, and several
 //! attempts can resolve in one cycle, so a discipline can preserve the cycle set
+//! and still lose the count. That distinction is not academic -- LRM 16.14.1
+//! makes a verdict belong to an attempt, not to a cycle.
 //!
 //! Each shape is also run wrapped in `first_match`, which is the determinisation
 //! libsva has today. `first_match` is verdict-preserving for an obligation --

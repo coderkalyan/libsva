@@ -6318,7 +6318,8 @@ test "several antecedent matches ending in one cycle each owe a verdict" {
     // `c` is low there, so three attempts fail in that one cycle.
     //
     // A trigger carrying one bit reports one, which is the bug this exists to
-    // catch. The number is not a matter of taste: both commercial oracles report
+    // catch. The number is not a matter of taste: LRM 16.14.1 evaluates the
+    // consequent once per antecedent match, and three matches end in that cycle.
     const trace = [_]u64{
         0b001, // a
         0b001, // a
@@ -9402,8 +9403,9 @@ test "an unbounded antecedent is refused" {
 test "an abort above an implication resolves the antecedent match instead of seeding" {
     const gpa = testing.allocator;
 
-    // 2024.3_2 were both measured against. Atom 0 is `trig`, 1 is `e`, 2 is the
-    // abort condition; cycle N is that fixture's t = 5 + 10N.
+    // The stimulus from clotho's `tests/sva/diff_abort.sv` fixture. Atom 0 is
+    // `trig`, 1 is `e`, 2 is the abort condition; cycle N is that fixture's
+    // t = 5 + 10N.
     //
     //   cyc   trig  e  cond
     //    0     0    1   0
