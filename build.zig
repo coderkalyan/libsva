@@ -36,7 +36,37 @@ pub fn build(b: *std.Build) void {
     // step -- which no `zig build test` can catch, because those link with Zig.
     lib.bundle_compiler_rt = true;
     lib.installHeader(b.path("include/sva.h"), "sva.h");
-    b.installArtifact(lib);
+
+    // What a consumer links. compiler-rt also defines the C library functions
+    // below, as weak symbols, for programs that have no C library. A consumer has
+    // one, but a definition in an object it links beats one in a shared library
+    // even when weak, so every `memset` in the consumer's whole program became
+    // compiler-rt's byte loop (measured in clotho: over half the instructions of a
+    // run that zeroes large objects). On ELF the names are made local to
+    // compiler-rt's object: its own calls still reach its own copies, and
+    // everything else, this library's code included, gets the C library's. The
+    // list is every C library name `lib/compiler_rt.zig` exports in the Zig this
+    // builds with.
+    //
+    // TODO: Mach-O and COFF archives are installed as built. Whether compiler-rt
+    // replaces the C library's functions there is not measured.
+    const archive: std.Build.LazyPath = if (target.result.ofmt == .elf) localized: {
+        const objcopy = b.findProgram(&.{ "llvm-objcopy", "objcopy" }, &.{}) catch
+            @panic("libsva needs llvm-objcopy or objcopy to build for an ELF target");
+        const localize = b.addSystemCommand(&.{objcopy});
+        localize.setName("localize C library names in compiler-rt");
+        for ([_][]const u8{ "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen" }) |name| {
+            localize.addArg(b.fmt("--localize-symbol={s}", .{name}));
+        }
+        localize.addArtifactArg(lib);
+        const out = localize.addOutputFileArg(lib.out_filename);
+        b.getInstallStep().dependOn(&b.addInstallLibFile(out, lib.out_filename).step);
+        b.getInstallStep().dependOn(&b.addInstallHeaderFile(b.path("include/sva.h"), "sva.h").step);
+        break :localized out;
+    } else as_built: {
+        b.installArtifact(lib);
+        break :as_built lib.getEmittedBin();
+    };
 
     // `zig build test` — the unit tests, plus the C smoke test.
     const lib_tests = b.addTest(.{ .root_module = mod });
@@ -58,7 +88,9 @@ pub fn build(b: *std.Build) void {
         .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wconversion", "-Werror" },
     });
     smoke.root_module.addIncludePath(b.path("include"));
-    smoke.root_module.linkLibrary(lib);
+    // The archive a consumer gets, not the artifact it was made from, here and in
+    // the two tests below.
+    smoke.root_module.addObjectFile(archive);
     const run_smoke = b.addRunArtifact(smoke);
 
     // Proves the tables an `sva_monitor` exposes are enough to *compile* the
@@ -80,7 +112,7 @@ pub fn build(b: *std.Build) void {
         .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wconversion", "-Werror" },
     });
     backend.root_module.addIncludePath(b.path("include"));
-    backend.root_module.linkLibrary(lib);
+    backend.root_module.addObjectFile(archive);
     const run_backend = b.addRunArtifact(backend);
 
     // Compiles the public header as C++ and drives the API from it. The C tests
@@ -100,7 +132,7 @@ pub fn build(b: *std.Build) void {
         .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Wconversion", "-Werror" },
     });
     header.root_module.addIncludePath(b.path("include"));
-    header.root_module.linkLibrary(lib);
+    header.root_module.addObjectFile(archive);
     header.root_module.link_libcpp = true;
     const run_header = b.addRunArtifact(header);
 
