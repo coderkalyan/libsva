@@ -48,17 +48,35 @@ pub fn build(b: *std.Build) void {
     // list is every C library name `lib/compiler_rt.zig` exports in the Zig this
     // builds with.
     //
+    // The step needs `objcopy` (GNU binutils) or `llvm-objcopy`, either. Zig
+    // names the archive's members by their paths, absolute for compiler-rt's, and
+    // GNU objcopy refuses such a name, so the archive first goes through
+    // `tools/archive_basenames.zig`, a host tool built here, which shortens the
+    // names to the file name. Nothing else about the archive changes.
+    //
     // TODO: Mach-O and COFF archives are installed as built. Whether compiler-rt
     // replaces the C library's functions there is not measured.
     const archive: std.Build.LazyPath = if (target.result.ofmt == .elf) localized: {
         const objcopy = b.findProgram(&.{ "llvm-objcopy", "objcopy" }, &.{}) catch
             @panic("libsva needs llvm-objcopy or objcopy to build for an ELF target");
+        const basenames = b.addExecutable(.{
+            .name = "archive_basenames",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/archive_basenames.zig"),
+                .target = b.graph.host,
+            }),
+        });
+        const rename = b.addRunArtifact(basenames);
+        rename.setName("name archive members by file name");
+        rename.addArtifactArg(lib);
+        const renamed = rename.addOutputFileArg(lib.out_filename);
+
         const localize = b.addSystemCommand(&.{objcopy});
         localize.setName("localize C library names in compiler-rt");
         for ([_][]const u8{ "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen" }) |name| {
             localize.addArg(b.fmt("--localize-symbol={s}", .{name}));
         }
-        localize.addArtifactArg(lib);
+        localize.addFileArg(renamed);
         const out = localize.addOutputFileArg(lib.out_filename);
         b.getInstallStep().dependOn(&b.addInstallLibFile(out, lib.out_filename).step);
         b.getInstallStep().dependOn(&b.addInstallHeaderFile(b.path("include/sva.h"), "sva.h").step);
