@@ -605,6 +605,11 @@ typedef struct sva_assign {
 sva_status sva_seq_match(sva_ir *ir, sva_node sequence, const sva_assign *assigns,
                          uint32_t count, sva_node *out);
 
+/* Whether `sequence` has a match of at least one cycle, i.e. is nondegenerate
+   (LRM 16.12.22, F.5.2). A boolean that can never hold still counts as a cycle;
+   an `intersect` of unequal lengths does not match. Nothing is added to `ir`. */
+sva_status sva_seq_admits_match(const sva_ir *ir, sva_node sequence, bool *out);
+
 /* Property layer. */
 sva_status sva_prop_sequence(sva_ir *ir, sva_strength strength, sva_node sequence,
                              sva_node *out);

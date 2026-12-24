@@ -301,6 +301,43 @@ pub fn sequence(
     return .{ .alphabet = alphabet, .nfa = automata[0] };
 }
 
+/// Whether the sequence rooted at `node` has a match of at least one cycle: it
+/// is *nondegenerate* (LRM 16.12.22, F.5.2).
+///
+/// The alphabet of F.5 has a letter that satisfies every boolean, so a guard
+/// that can never hold does not make a sequence degenerate; only a shape such as
+/// an `intersect` of unequal lengths does. The guards are tried as written too,
+/// for `first_match`: with every boolean true it keeps only the shortest match,
+/// while some other word lets a longer one be the first.
+pub fn admitsMatch(
+    gpa: Allocator,
+    ir: *const Ir,
+    node: Ir.Node.Index,
+    options: Options,
+    diagnostic: ?*Diagnostic,
+) Error!bool {
+    std.debug.assert(ir.tagOf(node).layer() == .sequence);
+
+    for ([_]bool{ true, false }) |every_boolean_holds| {
+        var builder: Builder = .{
+            .gpa = gpa,
+            .ir = ir,
+            .options = options,
+            .diagnostic = diagnostic,
+            .every_boolean_holds = every_boolean_holds,
+        };
+        defer builder.deinit();
+        try builder.reserveCubes();
+
+        var fragment = try builder.lower(node);
+        defer fragment.deinit(gpa);
+        var kept = try builder.prune(&fragment, false, &.{});
+        defer kept.deinit(gpa);
+        if (kept.state_count != 0) return true;
+    }
+    return false;
+}
+
 /// Lower a directive to a `Monitor`.
 ///
 /// The property layer is thin, and stays thin: an implication contributes a
@@ -950,6 +987,8 @@ const Builder = struct {
     ir: *const Ir,
     options: Options,
     diagnostic: ?*Diagnostic,
+    /// Every guard is `always`: only the shape of a sequence is left.
+    every_boolean_holds: bool = false,
 
     /// Boolean nodes the guards are written over. See `rootOf` for how one is
     /// keyed.
@@ -1136,6 +1175,7 @@ const Builder = struct {
 
     /// The cube of a boolean node, or of its negation.
     fn guardOf(builder: *Builder, node: Ir.Node.Index, negated: bool) Allocator.Error!Guard.Index {
+        if (builder.every_boolean_holds) return .always;
         builder.scratch.clearRetainingCapacity();
         if (!try builder.cube(node, negated)) return .never;
         return builder.intern();
@@ -4730,6 +4770,30 @@ test "differential: constant guards" {
         const pattern = try ir.seqDelay(gpa, constant, 0, 2, try atomCycle(&ir, gpa, 0));
         try differential(gpa, &ir, pattern, 1, 5);
     }
+}
+
+test "a sequence admits a match unless its shape leaves none" {
+    const gpa = testing.allocator;
+    var ir: Ir = .init();
+    defer ir.deinit(gpa);
+    const a = try atomCycle(&ir, gpa, 0);
+    const b = try atomCycle(&ir, gpa, 1);
+    const c = try atomCycle(&ir, gpa, 2);
+    const yes = try ir.seqBoolean(gpa, try ir.boolConst(gpa, true));
+    const no = try ir.seqBoolean(gpa, try ir.boolConst(gpa, false));
+    const two = try ir.seqDelay(gpa, yes, 1, 1, yes);
+
+    const unequal = try ir.seqIntersect(gpa, try ir.seqDelay(gpa, a, 1, 1, b), b);
+    try testing.expect(!try admitsMatch(gpa, &ir, unequal, .{}, null));
+    try testing.expect(try admitsMatch(gpa, &ir, try ir.seqOr(gpa, unequal, a), .{}, null));
+    // A boolean that never holds still spans a cycle.
+    try testing.expect(try admitsMatch(gpa, &ir, try ir.seqDelay(gpa, no, 1, 1, a), .{}, null));
+    // `first_match(a or (b ##1 c))` can be two cycles long, where `a` fails.
+    const first = try ir.seqFirstMatch(
+        gpa,
+        try ir.seqOr(gpa, a, try ir.seqDelay(gpa, b, 1, 1, c)),
+    );
+    try testing.expect(try admitsMatch(gpa, &ir, try ir.seqIntersect(gpa, first, two), .{}, null));
 }
 
 test "differential: intersection over a contradictory pair" {
