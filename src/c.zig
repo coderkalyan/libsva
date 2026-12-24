@@ -276,6 +276,13 @@ export fn sva_seq_repeat(ir: *Ir, kind: Repeat, sequence: u32, lo: u32, hi: u32,
     return deliver(out, ir.seqRepeat(gpa, kind.tag(), @enumFromInt(sequence), lo, hi));
 }
 
+export fn sva_seq_admits_match(ir: *const Ir, sequence: u32, out: *bool) Status {
+    var reason: glushkov.Diagnostic = undefined;
+    out.* = glushkov.admitsMatch(gpa, ir, @enumFromInt(sequence), .{}, &reason) catch |err|
+        return Status.of(err);
+    return .ok;
+}
+
 // -- Property layer ----------------------------------------------------------
 
 const Strength = enum(c_int) { weak, strong };
